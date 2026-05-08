@@ -161,4 +161,61 @@ INSERT INTO Wallets (patient_id, balance, status) VALUES
 (2, 50000.00, 'Active'),     -- Test Case 3: Cháy ví (Chỉ có 50k, không đủ khám 200k)
 (3, 1000000.00, 'Inactive'); -- Test Case 2: Nhiều tiền nhưng thẻ bị khóa
 
+DELIMITER //
+
+CREATE PROCEDURE ProcessPrescription(
+    IN p_patient_id INT,
+    IN p_medicine_id INT,
+    IN p_quantity INT,
+    IN p_discount_code VARCHAR(20)
+)
+BEGIN
+    -- Khai báo biến cục bộ
+    DECLARE v_current_stock INT;
+    DECLARE v_unit_price DECIMAL(18,2);
+    DECLARE v_total_amount DECIMAL(18,2);
+    DECLARE v_final_amount DECIMAL(18,2);
+    DECLARE v_status_msg VARCHAR(255);
+
+    -- 1. Lấy thông tin tồn kho và giá thuốc
+    SELECT stock, price INTO v_current_stock, v_unit_price 
+    FROM Medicines 
+    WHERE medicine_id = p_medicine_id;
+
+    -- 2. Kiểm tra ràng buộc Out of Stock
+    IF v_current_stock < p_quantity THEN
+        SET v_status_msg = 'Thất bại: Kho không đủ thuốc';
+    ELSE
+        -- 3. Tính toán thành tiền
+        SET v_total_amount = p_quantity * v_unit_price;
+
+        -- 4. Áp dụng chính sách giảm giá (Ràng buộc mã rác xử lý bằng ELSE)
+        IF p_discount_code = 'NV-RIKKEI' THEN
+            SET v_final_amount = v_total_amount * 0.5;
+        ELSE
+            SET v_final_amount = v_total_amount;
+        END IF;
+
+        -- 5. Thực hiện cập nhật hệ thống
+        -- Trừ kho
+        UPDATE Medicines 
+        SET stock = stock - p_quantity 
+        WHERE medicine_id = p_medicine_id;
+
+        -- Cộng dồn công nợ (Sử dụng INSERT ON DUPLICATE nếu chưa có bản ghi cho BN này)
+        INSERT INTO Patient_Invoices (patient_id, total_due, last_updated)
+        VALUES (p_patient_id, v_final_amount, NOW())
+        ON DUPLICATE KEY UPDATE 
+            total_due = total_due + v_final_amount,
+            last_updated = NOW();
+
+        SET v_status_msg = 'Thành công: Đã xử lý đơn thuốc';
+    END IF;
+
+    -- Xuất thông báo trạng thái
+    SELECT v_status_msg AS Status_Message;
+
+END //
+
+DELIMITER ;
 
